@@ -307,12 +307,23 @@ tr.pend td{background:var(--bg)}
 .tag[hidden]{display:none}
 </style>
 <style>
-body.islogin::before{content:"";position:fixed;inset:-40px;background:linear-gradient(rgba(6,28,40,.38),rgba(6,28,40,.5)),url(bg.jpg) center/cover no-repeat;filter:blur(7px);z-index:-1}
-body.islogin{background:#07202c}
-body.islogin main.wrap{min-height:100vh;align-items:center;padding-top:24px;padding-bottom:24px}
-body.islogin .lgn{margin-top:0;border-color:rgba(255,255,255,.25);box-shadow:0 30px 80px -20px rgba(0,0,0,.55)}
-body.islogin .lgl{background:linear-gradient(135deg,rgba(20,165,157,.82),rgba(7,87,82,.9))}
-body.islogin .lgr{background:rgba(255,255,255,.93);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+/* Platformanın ümumi fonu: bulanıq şəkil üzərində açıq mavi qat, kartlar oxunaqlı qalır */
+body::before{content:"";position:fixed;inset:-40px;background:url(bg.jpg) center/cover no-repeat;filter:blur(14px);z-index:-2}
+body::after{content:"";position:fixed;inset:0;background:linear-gradient(180deg,rgba(226,238,246,.8),rgba(208,226,240,.86));z-index:-1}
+body{background:#dfeaf2}
+.top{background:rgba(255,255,255,.82);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+/* Giriş: tam ekran, sol tərəfdə bulanıq şəkil */
+body.islogin::before,body.islogin::after{display:none}
+body.islogin main.wrap{max-width:none;padding:0;display:block;min-height:100vh}
+body.islogin .panel{display:block}
+body.islogin .lgn{min-height:100vh;border-radius:0;border:0;margin:0;box-shadow:none;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}
+body.islogin .lgl{position:relative;overflow:hidden;background:#07202c;padding:48px 56px;isolation:isolate}
+body.islogin .lgl::before{content:"";position:absolute;inset:-30px;background:url(bg.jpg) center/cover no-repeat;filter:blur(6px);z-index:-2}
+body.islogin .lgl::after{content:"";position:absolute;inset:0;background:linear-gradient(135deg,rgba(7,60,70,.55),rgba(5,25,45,.78));z-index:-1}
+body.islogin .lgr{background:#fff;padding:48px 8%;max-width:none}
+body.islogin .lgr form{max-width:400px;width:100%}
+body.islogin .lgl h1{font-size:36px}
+@media (max-width:760px){body.islogin .lgn{grid-template-columns:minmax(0,1fr)}body.islogin .lgl{padding:32px 24px;min-height:42vh}body.islogin .lgr{padding:28px 24px}}
 </style>
 <div id="toast" hidden role="status"></div>
 <script src="config.js"></script>
