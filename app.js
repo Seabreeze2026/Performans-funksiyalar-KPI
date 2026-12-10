@@ -344,7 +344,7 @@ async function openEmp(id){
   if(ofMember(M(id)))S.step=2;else S.step=step1Done()?(step2Done()?2:1):0;
   if(!dIdx().length&&!kIdx().length)S.step=0;
   S.view="eval";S._anim=0;render();window.scrollTo({top:0});prefetch(id)}
-const CCOL=["#0b7a75","#1d8548","#a96a0a","#bb3a2c","#7fd09a","#bfe6a8","#bfe0f2","#f8d27a","#12292b"];
+const CCOL=["#1f5f93","#1d8548","#a96a0a","#bb3a2c","#7fd09a","#bfe6a8","#bfe0f2","#f8d27a","#10263a"];
 function confetti(){
   if(matchMedia("(prefers-reduced-motion:reduce)").matches)return;
   const cv=document.createElement("canvas");cv.className="cfc";cv.style.cssText="position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:50";
