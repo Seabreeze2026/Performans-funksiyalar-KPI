@@ -306,6 +306,14 @@ tr.pend td{background:var(--bg)}
 .rt .ts{font-size:14.5px;font-weight:600}
 .tag[hidden]{display:none}
 </style>
+<style>
+body.islogin::before{content:"";position:fixed;inset:-40px;background:linear-gradient(rgba(6,28,40,.38),rgba(6,28,40,.5)),url(bg.jpg) center/cover no-repeat;filter:blur(7px);z-index:-1}
+body.islogin{background:#07202c}
+body.islogin main.wrap{min-height:100vh;align-items:center;padding-top:24px;padding-bottom:24px}
+body.islogin .lgn{margin-top:0;border-color:rgba(255,255,255,.25);box-shadow:0 30px 80px -20px rgba(0,0,0,.55)}
+body.islogin .lgl{background:linear-gradient(135deg,rgba(20,165,157,.82),rgba(7,87,82,.9))}
+body.islogin .lgr{background:rgba(255,255,255,.93);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+</style>
 <div id="toast" hidden role="status"></div>
 <script src="config.js"></script>
 <script src="app.js"></script>

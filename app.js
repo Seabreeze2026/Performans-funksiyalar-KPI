@@ -128,7 +128,7 @@ function mqs(){
 
 function chrome(){
   const hr=S.view==="hr",team=S.view==="team"||hr,m=M();
-  const lg=S.view==="login";document.querySelector(".top").style.display=lg?"none":"";
+  const lg=S.view==="login";document.body.classList.toggle("islogin",lg);document.querySelector(".top").style.display=lg?"none":"";
   if(lg){$("#steps").style.display=$("#progWrap").style.display=$("#side").style.display="none";document.querySelector("main.wrap").style.gridTemplateColumns="minmax(0,1fr)";return}
   $("#tabs").innerHTML=team?`<span class="uin">${esc(S.user.name)} · ${hr?"HR":"Rəhbər"}</span><button class="lo" data-logout>Çıxış ↩</button>`:`<button data-view="team">← Komanda icmalı</button><button class="lo" data-logout>Çıxış ↩</button>`;
   $("#whoH").textContent=hr?"HR paneli":team?"Komanda icmalı":m.n;
