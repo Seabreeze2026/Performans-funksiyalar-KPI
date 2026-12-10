@@ -7,7 +7,8 @@
 var W = { f: 0.3, d: 0.3, k: 0.4 };          // yekun çəkilər: fərdi 30, funksiya 30, KPI 40
 var TOKEN_TTL = 6 * 3600, MAX_FAIL = 5, LOCK_SEC = 600;
 
-function doGet(e) { return out({ ok: true, name: "Performans API" }); }
+var VER = "2026-12-10-c";   // yeni kodun deploy olunub-olunmadığını görmək üçün
+function doGet(e) { return out({ ok: true, name: "Performans API", ver: VER }); }
 function doPost(e) {
   var lock = LockService.getScriptLock();
   try {
@@ -141,7 +142,7 @@ function me(acct) {
     e.done = !!(r && r.done); e.d = r ? r.j.d : null; e.k = r ? r.j.k : null; e.fk = fk[e.id] == null ? null : fk[e.id];
     e.t = r && r.done ? total(r.j.d, r.j.k, e.fk) : null; e.started = !!r;
   });
-  return { ok: true, user: acct, emps: emps, approved: ap[acct.id] || null, fkReady: Object.keys(fk).length > 0 };
+  return { ok: true, ver: VER, user: acct, emps: emps, approved: ap[acct.id] || null, fkReady: Object.keys(fk).length > 0 };
 }
 
 function empData(acct, id) {
