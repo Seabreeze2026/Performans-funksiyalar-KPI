@@ -120,12 +120,12 @@ function buildLists() {
 function counts() { var c = cget("cnt"); if (!c) { buildLists(); c = cget("cnt") || {}; } return c; }
 function empLists(id) { var d = cget("ed_" + id); if (d) return d; var all = buildLists(); return all[id] || { f: [], k: [] }; }
 /* Rəhbərin görə biləcəyi işçilər: məcburi və "Digər" */
-var HIDDEN_FROM_ALL = /Əməyin mühafizəsi/i;   // "hamısını görən" hesab bu şöbəni görmür: onun qiymətləndiricisi ayrıdır
+var HIDDEN_FROM_ALL = /Əməyin mühafizəsi/i;   // bu şöbəni yalnız məcburi qiymətləndiricisi görür
 function visible(acct, emps) {
   return emps.filter(function (e) {
     if (e.must === acct.id) return true;
-    if (acct.all) return !HIDDEN_FROM_ALL.test(String(e.unit || "")) && !HIDDEN_FROM_ALL.test(String(e.dept || ""));
-    return e.q1 === acct.id && !!e.q2;               // yalnız öz (Qiymətləndirən 1) işçiləri, başqa şöbə yox
+    if (HIDDEN_FROM_ALL.test(String(e.unit || ""))) return false;   // Əməyin mühafizəsi şöbəsini yalnız öz qiymətləndiricisi görür
+    return e.q1 === acct.id && !!e.q2;               // yalnız öz şöbəsi (Qiymətləndirən 1), başqa şöbə yox. "Hamısını görür" bayrağı artıq istifadə olunmur
   }).map(function (e) { return Object.assign({ grp: e.must === acct.id ? "main" : "opt" }, e); });
 }
 
