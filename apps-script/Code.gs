@@ -1,0 +1,197 @@
+/**
+ * Performans: funksiyalar və KPI. Apps Script arxa planı.
+ * Google Sheet-ə bağlı (Extensions > Apps Script) layihə kimi yerləşdirilir.
+ * Veb tətbiq: "Execute as: Me", "Who has access: Anyone".
+ * Parollar açıq saxlanmır: Hesablar səhifəsində Duz + SHA-256 hash.
+ */
+var W = { f: 0.3, d: 0.3, k: 0.4 };          // yekun çəkilər: fərdi 30, funksiya 30, KPI 40
+var TOKEN_TTL = 6 * 3600, MAX_FAIL = 5, LOCK_SEC = 600;
+
+function doGet(e) { return out({ ok: true, name: "Performans API" }); }
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  try {
+    var req = JSON.parse(e.postData.contents || "{}");
+    var a = req.action;
+    if (a === "login") return out(login(req));
+    var acct = auth(req.token);
+    if (!acct) return out({ ok: false, error: "Sessiya bitib, yenidən daxil olun.", auth: true });
+    if (/^(save|reset|approve|hr_unapprove)$/.test(a)) lock.waitLock(20000);
+    switch (a) {
+      case "me": return out(me(acct));
+      case "emp": return out(empData(acct, req.emp));
+      case "save": return out(save(acct, req));
+      case "reset": return out(resetRow(acct, req.emp));
+      case "approve": return out(approve(acct));
+      case "hr_data": return out(hrData(acct));
+      case "hr_unapprove": return out(hrUnapprove(acct, req.ev));
+      case "logout": CacheService.getScriptCache().remove("t_" + req.token); return out({ ok: true });
+    }
+    return out({ ok: false, error: "Naməlum əməliyyat" });
+  } catch (err) {
+    return out({ ok: false, error: String(err && err.message || err) });
+  } finally { try { lock.releaseLock(); } catch (x) {} }
+}
+function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/* ---------- Sheet köməkçiləri ---------- */
+function rows(name) {
+  var sh = SpreadsheetApp.getActive().getSheetByName(name);
+  if (!sh) return [];
+  var v = sh.getDataRange().getValues(); v.shift(); return v;
+}
+function sheet(name) { return SpreadsheetApp.getActive().getSheetByName(name); }
+function sha(s) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8).map(function (b) { return ("0" + (b & 255).toString(16)).slice(-2); }).join(""); }
+function safeEq(a, b) { if (a.length !== b.length) return false; var r = 0; for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
+
+/* ---------- Giriş ---------- */
+function login(req) {
+  var u = String(req.login || "").trim().toLowerCase(), p = String(req.password || "");
+  if (!u || !p) return { ok: false, error: "Login və parolu daxil edin." };
+  var cache = CacheService.getScriptCache(), fk = "f_" + u, fails = Number(cache.get(fk) || 0);
+  if (fails >= MAX_FAIL) return { ok: false, error: "Çox sayda uğursuz cəhd. 10 dəqiqə sonra yenidən cəhd edin." };
+  var acc = rows("Hesablar").filter(function (r) { return String(r[2]).toLowerCase() === u && r[7] !== 0 && String(r[7]).toLowerCase() !== "false"; })[0];
+  var good = acc && safeEq(sha(acc[3] + p), String(acc[4]));
+  if (!good) { cache.put(fk, String(fails + 1), LOCK_SEC); return { ok: false, error: "Login və ya parol yanlışdır." }; }
+  cache.remove(fk);
+  var token = Utilities.getUuid() + Utilities.getUuid();
+  cache.put("t_" + token, String(acc[0]), TOKEN_TTL);
+  return { ok: true, token: token, user: { id: acc[0], name: acc[1], role: acc[5], all: Number(acc[6]) === 1 } };
+}
+function auth(token) {
+  if (!token) return null;
+  var id = CacheService.getScriptCache().get("t_" + token);
+  if (!id) return null;
+  var a = rows("Hesablar").filter(function (r) { return String(r[0]) === id; })[0];
+  return a ? { id: a[0], name: a[1], role: a[5], all: Number(a[6]) === 1 } : null;
+}
+
+/* ---------- Məlumat ---------- */
+function employees() {
+  return rows("İşçilər").map(function (r) { return { id: r[0], dept: r[1], unit: r[2], name: r[3], pos: r[4], q1: r[5], q2: r[6], must: r[7] }; });
+}
+function fkMap() {
+  var m = {}; rows("Fərdi").forEach(function (r) { if (r[0] && r[1] !== "") m[r[0]] = Number(r[1]); }); return m;
+}
+function ratingRows() {
+  return rows("Qiymətlər").map(function (r) {
+    var j = {}; try { j = JSON.parse(r[3] || "{}"); } catch (e) {}
+    return { emp: r[0], ev: r[1], must: Number(r[2]) === 1, j: j, done: Number(r[4]) === 1, at: r[5] };
+  });
+}
+function approvedSet() { var s = {}; rows("Təsdiqlər").forEach(function (r) { s[r[0]] = r[1]; }); return s; }
+function total(d, k, fk) {
+  if (d == null || k == null) return null;
+  if (fk == null) return Math.round((W.d * d + W.k * k) / (W.d + W.k));
+  return Math.round(W.f * fk + W.d * d + W.k * k);
+}
+/* Rəhbərin görə biləcəyi işçilər: məcburi və "Digər" */
+function visible(acct, emps) {
+  return emps.filter(function (e) {
+    return e.must === acct.id || acct.all || (e.q1 === acct.id && e.q2);
+  }).map(function (e) { return Object.assign({ grp: e.must === acct.id ? "main" : "opt" }, e); });
+}
+
+function me(acct) {
+  if (acct.role === "hr") return { ok: true, user: acct };
+  var emps = visible(acct, employees()), rr = ratingRows(), fk = fkMap();
+  var mine = {}; rr.forEach(function (r) { if (r.ev === acct.id) mine[r.emp] = r; });
+  var ap = approvedSet();
+  emps.forEach(function (e) {
+    var r = mine[e.id];
+    e.done = !!(r && r.done); e.d = r ? r.j.d : null; e.k = r ? r.j.k : null; e.fk = fk[e.id] == null ? null : fk[e.id];
+    e.t = r && r.done ? total(r.j.d, r.j.k, e.fk) : null; e.started = !!r;
+  });
+  return { ok: true, user: acct, emps: emps, approved: ap[acct.id] || null, fkReady: Object.keys(fk).length > 0 };
+}
+
+function empData(acct, id) {
+  var e = employees().filter(function (x) { return x.id === id; })[0];
+  if (!e) throw new Error("İşçi tapılmadı");
+  var vis = visible(acct, [e]);
+  if (!vis.length) throw new Error("Bu işçini görmək icazəniz yoxdur");
+  var funcs = rows("Funksiyalar").filter(function (r) { return r[0] === id; }).map(function (r) { return { n: r[1], t: r[2] }; });
+  var kpis = rows("KPI").filter(function (r) { return r[0] === id; }).map(function (r) {
+    return { t: r[1], d: r[2], meyar: r[3], op: r[4], target: r[5] === "" ? null : Number(r[5]), unit: r[6], dir: r[7], w: r[8] === "" ? null : Number(r[8]), wsrc: r[9], st: r[10] };
+  });
+  var rr = ratingRows().filter(function (r) { return r.emp === id; });
+  var names = {}; rows("Hesablar").forEach(function (r) { names[r[0]] = r[1]; });
+  var fk = fkMap();
+  var mineRow = rr.filter(function (r) { return r.ev === acct.id; })[0];
+  var others = rr.filter(function (r) { return r.ev !== acct.id && r.done; }).map(function (r) {
+    return { ev: r.ev, name: names[r.ev] || r.ev, must: r.must, d: r.j.d, k: r.j.k, t: total(r.j.d, r.j.k, fk[id]), at: r.at, rating: r.must ? r.j : null };
+  });
+  return { ok: true, emp: vis[0], funcs: funcs, kpis: kpis, mine: mineRow ? mineRow.j : null, done: !!(mineRow && mineRow.done), others: others, fk: fk[id] == null ? null : fk[id], locked: !!approvedSet()[acct.id] && e.must === acct.id };
+}
+
+function save(acct, req) {
+  if (acct.role !== "mgr") throw new Error("İcazə yoxdur");
+  var e = employees().filter(function (x) { return x.id === req.emp; })[0];
+  if (!e || !visible(acct, [e]).length) throw new Error("İşçi üzrə icazə yoxdur");
+  var must = e.must === acct.id ? 1 : 0;
+  if (must && approvedSet()[acct.id]) throw new Error("Təsdiq edilib, dəyişiklik üçün HR ilə əlaqə saxlayın.");
+  var data = req.data || {};
+  if (JSON.stringify(data).length > 40000) throw new Error("Məlumat çox böyükdür");
+  var sh = sheet("Qiymətlər"), v = sh.getDataRange().getValues(), row = -1;
+  for (var i = 1; i < v.length; i++) if (v[i][0] === req.emp && v[i][1] === acct.id) { row = i + 1; break; }
+  var rec = [req.emp, acct.id, must, JSON.stringify(data), req.done ? 1 : 0, new Date()];
+  if (row > 0) sh.getRange(row, 1, 1, 6).setValues([rec]); else sh.appendRow(rec);
+  return { ok: true, at: new Date().toISOString() };
+}
+
+function resetRow(acct, emp) {
+  var e = employees().filter(function (x) { return x.id === emp; })[0];
+  if (e && e.must === acct.id && approvedSet()[acct.id]) throw new Error("Təsdiq edilib");
+  var sh = sheet("Qiymətlər"), v = sh.getDataRange().getValues();
+  for (var i = v.length - 1; i >= 1; i--) if (v[i][0] === emp && v[i][1] === acct.id) sh.deleteRow(i + 1);
+  return { ok: true };
+}
+
+function approve(acct) {
+  if (acct.role !== "mgr") throw new Error("İcazə yoxdur");
+  var must = employees().filter(function (e) { return e.must === acct.id; }), rr = ratingRows();
+  var pending = must.filter(function (e) { return !rr.some(function (r) { return r.emp === e.id && r.ev === acct.id && r.done; }); });
+  if (pending.length) throw new Error("Qiymətləndirilməli " + pending.length + " işçi qalıb.");
+  if (!approvedSet()[acct.id]) sheet("Təsdiqlər").appendRow([acct.id, new Date(), acct.name]);
+  return { ok: true };
+}
+
+/* ---------- HR ---------- */
+function hrData(acct) {
+  if (acct.role !== "hr") throw new Error("İcazə yoxdur");
+  var emps = employees(), rr = ratingRows(), fk = fkMap(), ap = approvedSet(), names = {};
+  var accts = rows("Hesablar").filter(function (r) { return r[5] === "mgr"; });
+  accts.forEach(function (r) { names[r[0]] = r[1]; });
+  var evs = accts.map(function (a) {
+    var must = emps.filter(function (e) { return e.must === a[0]; });
+    var my = rr.filter(function (r) { return r.ev === a[0] && r.must; });
+    var done = my.filter(function (r) { return r.done; });
+    var ts = done.map(function (r) { return total(r.j.d, r.j.k, fk[r.emp]); }).filter(function (x) { return x != null; });
+    var mq = done.map(function (r) { return r.j.mqs; }).filter(function (x) { return typeof x === "number"; });
+    var dc = {}; must.forEach(function (e) { dc[e.dept] = (dc[e.dept] || 0) + 1; });
+    var dept = Object.keys(dc).sort(function (x, y) { return dc[y] - dc[x]; })[0] || "";
+    return { id: a[0], name: a[1], dept: dept, team: must.length, done: done.length, vol: rr.filter(function (r) { return r.ev === a[0] && !r.must && r.done; }).length,
+      avg: ts.length ? Math.round(ts.reduce(function (s, x) { return s + x; }, 0) / ts.length) : null, mqs: mq.length ? Math.round(mq.reduce(function (s, x) { return s + x; }, 0) / mq.length) : null, approved: ap[a[0]] || null };
+  }).filter(function (e) { return e.team > 0 || e.vol > 0; });
+  var res = emps.map(function (e) {
+    var r = rr.filter(function (x) { return x.emp === e.id && x.ev === e.must && x.done; })[0];
+    return { id: e.id, name: e.name, pos: e.pos, dept: e.dept, unit: e.unit, ev: e.must, evName: names[e.must] || "", d: r ? r.j.d : null, k: r ? r.j.k : null, fk: fk[e.id] == null ? null : fk[e.id], t: r ? total(r.j.d, r.j.k, fk[e.id]) : null };
+  });
+  return { ok: true, evs: evs, res: res, fkReady: Object.keys(fk).length > 0 };
+}
+function hrUnapprove(acct, ev) {
+  if (acct.role !== "hr") throw new Error("İcazə yoxdur");
+  var sh = sheet("Təsdiqlər"), v = sh.getDataRange().getValues();
+  for (var i = v.length - 1; i >= 1; i--) if (v[i][0] === ev) sh.deleteRow(i + 1);
+  return { ok: true };
+}
+
+/* Bir dəfə əl ilə işə salın: "Fərdi" səhifəsini yaradır (fərdi keyfiyyət balları: İşçi ID, Bal 0-100) */
+function setup() {
+  var ss = SpreadsheetApp.getActive();
+  if (!ss.getSheetByName("Fərdi")) {
+    var sh = ss.insertSheet("Fərdi");
+    sh.getRange(1, 1, 1, 2).setValues([["İşçi ID", "Fərdi keyfiyyət balı (0-100)"]]);
+    sh.setFrozenRows(1);
+  }
+}
