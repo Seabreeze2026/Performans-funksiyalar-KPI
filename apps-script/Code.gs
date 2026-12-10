@@ -44,37 +44,51 @@ function sheet(name) { return SpreadsheetApp.getActive().getSheetByName(name); }
 function sha(s) { return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s, Utilities.Charset.UTF_8).map(function (b) { return ("0" + (b & 255).toString(16)).slice(-2); }).join(""); }
 function safeEq(a, b) { if (a.length !== b.length) return false; var r = 0; for (var i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; }
 
+/* ---------- Keş: sürət üçün dəyişməyən məlumat 6 saat saxlanır. Sheet-də İşçilər/Hesablar/KPI/Funksiyalar dəyişsəniz clearCache() işə salın ---------- */
+var TTL = 21600;
+function cget(k) { var v = CacheService.getScriptCache().get(k); return v ? JSON.parse(v) : null; }
+function cput(k, o) { try { CacheService.getScriptCache().put(k, JSON.stringify(o), TTL); } catch (e) {} }
+function accounts() { var a = cget("acc"); if (!a) { a = rows("Hesablar"); cput("acc", a); } return a; }
+function clearCache() {
+  var c = CacheService.getScriptCache(), keys = ["acc", "emps", "cnt"];
+  rows("İşçilər").forEach(function (r) { keys.push("ed_" + r[0]); });
+  c.removeAll(keys);
+}
+
 /* ---------- Giriş ---------- */
 function login(req) {
   var u = String(req.login || "").trim().toLowerCase(), p = String(req.password || "");
   if (!u || !p) return { ok: false, error: "Login və parolu daxil edin." };
   var cache = CacheService.getScriptCache(), fk = "f_" + u, fails = Number(cache.get(fk) || 0);
   if (fails >= MAX_FAIL) return { ok: false, error: "Çox sayda uğursuz cəhd. 10 dəqiqə sonra yenidən cəhd edin." };
-  var acc = rows("Hesablar").filter(function (r) { return String(r[2]).toLowerCase() === u && r[7] !== 0 && String(r[7]).toLowerCase() !== "false"; })[0];
+  var acc = accounts().filter(function (r) { return String(r[2]).toLowerCase() === u && r[7] !== 0 && String(r[7]).toLowerCase() !== "false"; })[0];
   var good = acc && safeEq(sha(acc[3] + p), String(acc[4]));
   if (!good) { cache.put(fk, String(fails + 1), LOCK_SEC); return { ok: false, error: "Login və ya parol yanlışdır." }; }
   cache.remove(fk);
   var token = Utilities.getUuid() + Utilities.getUuid();
-  cache.put("t_" + token, String(acc[0]), TOKEN_TTL);
-  return { ok: true, token: token, user: { id: acc[0], name: acc[1], role: acc[5], all: Number(acc[6]) === 1 } };
+  var user = { id: acc[0], name: acc[1], role: acc[5], all: Number(acc[6]) === 1 };
+  cache.put("t_" + token, JSON.stringify(user), TOKEN_TTL);
+  /* ilk ekran məlumatı eyni cavabda gəlir: ayrıca sorğu gözlənmir */
+  var init = user.role === "hr" ? hrData(user) : me(user);
+  return { ok: true, token: token, user: user, init: init };
 }
 function auth(token) {
   if (!token) return null;
-  var id = CacheService.getScriptCache().get("t_" + token);
-  if (!id) return null;
-  var a = rows("Hesablar").filter(function (r) { return String(r[0]) === id; })[0];
-  return a ? { id: a[0], name: a[1], role: a[5], all: Number(a[6]) === 1 } : null;
+  var v = CacheService.getScriptCache().get("t_" + token);
+  return v ? JSON.parse(v) : null;
 }
 
 /* ---------- Məlumat ---------- */
 function employees() {
-  return rows("İşçilər").map(function (r) { return { id: r[0], dept: r[1], unit: r[2], name: r[3], pos: r[4], q1: r[5], q2: r[6], must: r[7] }; });
+  var e = cget("emps");
+  if (!e) { e = rows("İşçilər").map(function (r) { return { id: r[0], dept: r[1], unit: r[2], name: r[3], pos: r[4], q1: r[5], q2: r[6], must: r[7] }; }); cput("emps", e); }
+  return e;
 }
 function fkMap() {
   var m = {}; rows("Fərdi").forEach(function (r) { if (r[0] && r[1] !== "") m[r[0]] = Number(r[1]); }); return m;
 }
-function ratingRows() {
-  return rows("Qiymətlər").map(function (r) {
+function ratingRows(filter) {
+  return rows("Qiymətlər").filter(function (r) { return r[0] && (!filter || filter(r)); }).map(function (r) {
     var j = {}; try { j = JSON.parse(r[3] || "{}"); } catch (e) {}
     return { emp: r[0], ev: r[1], must: Number(r[2]) === 1, j: j, done: Number(r[4]) === 1, at: r[5] };
   });
@@ -90,22 +104,34 @@ function total(d, k, fk) {
   return Math.round(s / sw);
 }
 /* İşçi üzrə funksiya və KPI sayı. Heç biri olmayan işçi qiymətləndirilmir */
-function counts() {
-  var c = {};
-  rows("Funksiyalar").forEach(function (r) { (c[r[0]] = c[r[0]] || { f: 0, k: 0 }).f++; });
-  rows("KPI").forEach(function (r) { (c[r[0]] = c[r[0]] || { f: 0, k: 0 }).k++; });
-  return c;
+function buildLists() {
+  var all = {}, c = {};
+  function slot(id) { return all[id] || (all[id] = { f: [], k: [] }); }
+  rows("Funksiyalar").forEach(function (r) { if (r[0]) slot(r[0]).f.push({ n: r[1], t: r[2] }); });
+  rows("KPI").forEach(function (r) {
+    if (r[0]) slot(r[0]).k.push({ t: r[1], d: r[2], meyar: r[3], op: r[4], target: r[5] === "" ? null : Number(r[5]), unit: r[6], dir: r[7], w: r[8] === "" ? null : Number(r[8]), wsrc: r[9], st: r[10] });
+  });
+  var put = {};
+  Object.keys(all).forEach(function (id) { c[id] = { f: all[id].f.length, k: all[id].k.length }; put["ed_" + id] = JSON.stringify(all[id]); });
+  try { CacheService.getScriptCache().putAll(put, TTL); } catch (e) {}
+  cput("cnt", c);
+  return all;
 }
+function counts() { var c = cget("cnt"); if (!c) { buildLists(); c = cget("cnt") || {}; } return c; }
+function empLists(id) { var d = cget("ed_" + id); if (d) return d; var all = buildLists(); return all[id] || { f: [], k: [] }; }
 /* Rəhbərin görə biləcəyi işçilər: məcburi və "Digər" */
+var HIDDEN_FROM_ALL = /Əməyin mühafizəsi/i;   // "hamısını görən" hesab bu şöbəni görmür: onun qiymətləndiricisi ayrıdır
 function visible(acct, emps) {
   return emps.filter(function (e) {
-    return e.must === acct.id || acct.all || (e.q1 === acct.id && e.q2);
+    if (e.must === acct.id) return true;
+    if (acct.all) return !HIDDEN_FROM_ALL.test(String(e.unit || "")) && !HIDDEN_FROM_ALL.test(String(e.dept || ""));
+    return e.q1 === acct.id && !!e.q2;               // yalnız öz (Qiymətləndirən 1) işçiləri, başqa şöbə yox
   }).map(function (e) { return Object.assign({ grp: e.must === acct.id ? "main" : "opt" }, e); });
 }
 
 function me(acct) {
   if (acct.role === "hr") return { ok: true, user: acct };
-  var emps = visible(acct, employees()), rr = ratingRows(), fk = fkMap(), cn = counts();
+  var emps = visible(acct, employees()), rr = ratingRows(function (r) { return r[1] === acct.id; }), fk = fkMap(), cn = counts();
   var mine = {}; rr.forEach(function (r) { if (r.ev === acct.id) mine[r.emp] = r; });
   var ap = approvedSet();
   emps.forEach(function (e) {
@@ -123,12 +149,9 @@ function empData(acct, id) {
   if (!e) throw new Error("İşçi tapılmadı");
   var vis = visible(acct, [e]);
   if (!vis.length) throw new Error("Bu işçini görmək icazəniz yoxdur");
-  var funcs = rows("Funksiyalar").filter(function (r) { return r[0] === id; }).map(function (r) { return { n: r[1], t: r[2] }; });
-  var kpis = rows("KPI").filter(function (r) { return r[0] === id; }).map(function (r) {
-    return { t: r[1], d: r[2], meyar: r[3], op: r[4], target: r[5] === "" ? null : Number(r[5]), unit: r[6], dir: r[7], w: r[8] === "" ? null : Number(r[8]), wsrc: r[9], st: r[10] };
-  });
-  var rr = ratingRows().filter(function (r) { return r.emp === id; });
-  var names = {}; rows("Hesablar").forEach(function (r) { names[r[0]] = r[1]; });
+  var lists = empLists(id), funcs = lists.f, kpis = lists.k;
+  var rr = ratingRows(function (r) { return r[0] === id; });
+  var names = {}; accounts().forEach(function (r) { names[r[0]] = r[1]; });
   var fk = fkMap();
   var mineRow = rr.filter(function (r) { return r.ev === acct.id; })[0];
   var others = rr.filter(function (r) { return r.ev !== acct.id && r.done; }).map(function (r) {
@@ -174,7 +197,7 @@ function approve(acct) {
 function hrData(acct) {
   if (acct.role !== "hr") throw new Error("İcazə yoxdur");
   var emps = employees(), rr = ratingRows(), fk = fkMap(), ap = approvedSet(), names = {}, cn = counts();
-  var accts = rows("Hesablar").filter(function (r) { return r[5] === "mgr"; });
+  var accts = accounts().filter(function (r) { return r[5] === "mgr"; });
   accts.forEach(function (r) { names[r[0]] = r[1]; });
   var evs = accts.map(function (a) {
     var must = emps.filter(function (e) { return e.must === a[0] && cn[e.id]; });

@@ -60,18 +60,20 @@ async function flush(){const ids=Object.keys(timers);ids.forEach(id=>clearTimeou
 function applyMe(r){S.emps=(r.emps||[]).map(e=>({id:e.id,n:e.name,p:e.pos,dept:e.dept,unit:e.unit,grp:e.grp,fk:e.fk,d:e.d,k:e.k,t:e.t,done:e.done,empty:e.empty,started:e.started}));
   S.approved=r.approved;S.confirmed=!!r.approved;S.fkReady=r.fkReady}
 async function loadHr(){const r=await api("hr_data");if(!r.ok){toast(r.error);return false}S.hr=r;return true}
-async function enter(user){
-  S.user=user;S.q="";S.qd="";
-  if(user.role==="hr"){S.view="hr";await loadHr()}
-  else{const r=await api("me");if(!r.ok){hardLogout(r.error);return}applyMe(r);S.view="team"}
-  S.busy=false;render();window.scrollTo({top:0})}
+async function enter(user,init){
+  S.user=user;S.q="";S.qd="";S.showOpt=!!user.all;
+  if(user.role==="hr"){S.view="hr";if(init&&init.ok)S.hr=init;else await loadHr()}
+  else{const r=init&&init.ok?init:await api("me");if(!r.ok){hardLogout(r.error);return}applyMe(r);S.view="team"}
+  S.busy=false;render();window.scrollTo({top:0});prefetch()}
+/* növbəti işçinin məlumatını arxa planda əvvəlcədən yükləyir ki, açılış gözləməsin */
+function prefetch(afterId){const l=mine().filter(m=>!ofMember(m));const n=afterId?nextOf(afterId):l[0];if(n&&!isLoaded(n.id))load(n.id)}
 async function boot(){
   render();const t=sessionStorage.getItem("tk");if(!t)return;
   S.busy=true;render();const r=await api("me");
   if(!r.ok){S.busy=false;sessionStorage.removeItem("tk");render();return}
-  S.user=r.user;
+  S.user=r.user;S.showOpt=!!r.user.all;
   if(r.user.role==="hr"){S.view="hr";await loadHr()}else{applyMe(r);S.view="team"}
-  S.busy=false;render()}
+  S.busy=false;render();prefetch()}
 
 const esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const STEPS=["Funksiyalar","KPI","Yekun nəticə"];
@@ -203,7 +205,7 @@ function teamView(){
   const q=S.q.trim().toLowerCase(),fo=opt.filter(m=>(!S.qd||m.dept===S.qd)&&(!q||m.n.toLowerCase().includes(q)));
   const otr=fo.slice(0,200).map(m=>{const p=ofMember(m);
     return `<tr><td><b>${esc(m.n)}</b><small>${esc(m.p||"")}</small></td><td>${esc(m.dept)}</td><td>${p?`<b>${p.t}</b>`:"–"}</td><td class="act"><button class="btn sm ghost" data-view-res="${m.id}">Bax</button><button class="btn sm ${p?"ghost":""}" data-open="${m.id}">${p?"Redaktə":"Qiymətləndir"}</button></td></tr>`}).join("");
-  const optBox=opt.length?`<div class="hrh"><h2>Digər əməkdaşlar (${opt.length})</h2></div><div class="intro"><p>Bu işçilərin məcburi qiymətləndiricisi başqasıdır. Onların nəticəsinə "Bax" ilə baxa bilərsiniz. İstəsəniz öz qiymətinizi də verə bilərsiniz, bu məcburi deyil və yekun təsdiqə təsir etmir.</p></div>
+  const optBox=opt.length&&!S.showOpt?`<div class="sbox"><h2>Məcburi olmayan əməkdaşlar (${opt.length})</h2><p class="fine">Bu işçilərin məcburi qiymətləndiricisi başqasıdır. İstəsəniz onların nəticəsinə baxa və könüllü qiymət verə bilərsiniz.</p><div class="foot"><span></span><button class="btn ghost" data-showopt="1">Göstər</button></div></div>`:opt.length?`<div class="hrh"><h2>Digər əməkdaşlar (${opt.length})</h2><button class="btn sm ghost" data-showopt="0">Gizlət</button></div><div class="intro"><p>Bu işçilərin məcburi qiymətləndiricisi başqasıdır. Onların nəticəsinə "Bax" ilə baxa bilərsiniz. İstəsəniz öz qiymətinizi də verə bilərsiniz, bu məcburi deyil və yekun təsdiqə təsir etmir.</p></div>
    <div class="hrh"><input id="qs" class="srch" type="search" placeholder="Ad üzrə axtar" value="${esc(S.q)}"><label class="fsel">Departament <select id="qdept"><option value="">Hamısı</option>${depts.map(d=>`<option ${S.qd===d?"selected":""}>${esc(d)}</option>`).join("")}</select></label></div>
    <div class="tw"><table class="tt" style="min-width:560px"><thead><tr><th>İşçi</th><th>Departament</th><th>Mənim yekun balım</th><th></th></tr></thead><tbody>${otr||'<tr><td colspan="4" class="fine">Nəticə tapılmadı.</td></tr>'}</tbody></table></div>${fo.length>200?'<p class="fine">İlk 200 nəticə göstərilir, axtarışı dəqiqləşdirin.</p>':""}`:"";
   return `<div class="tiles"><div class="sbox"><span class="fine">Qiymətləndirilib</span><div class="big">${done.length}/${main.length}</div></div><div class="sbox"><span class="fine">Komanda ortalaması</span><div class="big">${av===null?"–":av}</div></div><div class="sbox"><span class="fine">Qalır</span><div class="big">${wait.length}</div></div></div>
@@ -341,7 +343,7 @@ async function openEmp(id){
   S.cur=id;S.modal=null;S.note="";setSave(null);
   if(ofMember(M(id)))S.step=2;else S.step=step1Done()?(step2Done()?2:1):0;
   if(!dIdx().length&&!kIdx().length)S.step=0;
-  S.view="eval";S._anim=0;render();window.scrollTo({top:0})}
+  S.view="eval";S._anim=0;render();window.scrollTo({top:0});prefetch(id)}
 const CCOL=["#0b7a75","#1d8548","#a96a0a","#bb3a2c","#7fd09a","#bfe6a8","#bfe0f2","#f8d27a","#12292b"];
 function confetti(){
   if(matchMedia("(prefers-reduced-motion:reduce)").matches)return;
@@ -407,6 +409,7 @@ document.addEventListener("click",e=>{
   if(b.dataset.role){S.view=b.dataset.role==="hr"?"hr":"team";render();window.scrollTo({top:0});return}
   if(b.dataset.hr){S.modal="hr:"+b.dataset.hr;render();setTimeout(()=>$("#mclose").focus(),0);return}
   if(b.dataset.viewRes){const id=b.dataset.viewRes;load(id).then(e=>{if(!e)return;S.modal=id;render();setTimeout(()=>$("#mclose").focus(),0)});return}
+  if(b.dataset.showopt!==undefined){S.showOpt=b.dataset.showopt==="1";render();return}
   if(b.dataset.refresh!==undefined){S.busy=true;render();loadHr().then(()=>{S.busy=false;render()});return}
   if(b.dataset.csv!==undefined){csvDownload();return}
   if(b.dataset.unappr){const id=b.dataset.unappr;api("hr_unapprove",{ev:id}).then(r=>{if(!r.ok){toast(r.error);return}return loadHr()}).then(()=>{S.modal="hr:"+id;render()});return}
@@ -440,7 +443,7 @@ document.addEventListener("submit",e=>{
   S.lerr="";S.busy=true;const btn=e.target.querySelector(".lgb");btn.disabled=true;btn.textContent="Yoxlanılır…";
   api("login",{login:u,password:p}).then(async r=>{
     if(!r.ok){S.busy=false;S.lerr=r.error||"Daxil olmaq alınmadı.";render();const f=$("#lu");if(f){f.value=u;f.focus()}return}
-    sessionStorage.setItem("tk",r.token);await enter(r.user)})
+    sessionStorage.setItem("tk",r.token);await enter(r.user,r.init)})
 });
 document.addEventListener("change",e=>{if(e.target.id==="hrdept"){S.hrDept=e.target.value;render();return}
   if(e.target.id==="qdept"){S.qd=e.target.value;render();return}
