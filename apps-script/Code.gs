@@ -81,9 +81,20 @@ function ratingRows() {
 }
 function approvedSet() { var s = {}; rows("Təsdiqlər").forEach(function (r) { s[r[0]] = r[1]; }); return s; }
 function total(d, k, fk) {
-  if (d == null || k == null) return null;
-  if (fk == null) return Math.round((W.d * d + W.k * k) / (W.d + W.k));
-  return Math.round(W.f * fk + W.d * d + W.k * k);
+  if (d == null && k == null) return null;          // qiymətlənəcək heç nə yoxdur
+  var p = [];
+  if (d != null) p.push([W.d, d]);
+  if (k != null) p.push([W.k, k]);
+  if (fk != null) p.push([W.f, fk]);                // çatışmayan hissənin çəkisi qalanlara bölüşdürülür
+  var sw = 0, s = 0; p.forEach(function (x) { sw += x[0]; s += x[0] * x[1]; });
+  return Math.round(s / sw);
+}
+/* İşçi üzrə funksiya və KPI sayı. Heç biri olmayan işçi qiymətləndirilmir */
+function counts() {
+  var c = {};
+  rows("Funksiyalar").forEach(function (r) { (c[r[0]] = c[r[0]] || { f: 0, k: 0 }).f++; });
+  rows("KPI").forEach(function (r) { (c[r[0]] = c[r[0]] || { f: 0, k: 0 }).k++; });
+  return c;
 }
 /* Rəhbərin görə biləcəyi işçilər: məcburi və "Digər" */
 function visible(acct, emps) {
@@ -94,11 +105,13 @@ function visible(acct, emps) {
 
 function me(acct) {
   if (acct.role === "hr") return { ok: true, user: acct };
-  var emps = visible(acct, employees()), rr = ratingRows(), fk = fkMap();
+  var emps = visible(acct, employees()), rr = ratingRows(), fk = fkMap(), cn = counts();
   var mine = {}; rr.forEach(function (r) { if (r.ev === acct.id) mine[r.emp] = r; });
   var ap = approvedSet();
   emps.forEach(function (e) {
     var r = mine[e.id];
+    var c = cn[e.id] || { f: 0, k: 0 };
+    e.nf = c.f; e.nk = c.k; e.empty = !(c.f + c.k);
     e.done = !!(r && r.done); e.d = r ? r.j.d : null; e.k = r ? r.j.k : null; e.fk = fk[e.id] == null ? null : fk[e.id];
     e.t = r && r.done ? total(r.j.d, r.j.k, e.fk) : null; e.started = !!r;
   });
@@ -149,7 +162,8 @@ function resetRow(acct, emp) {
 
 function approve(acct) {
   if (acct.role !== "mgr") throw new Error("İcazə yoxdur");
-  var must = employees().filter(function (e) { return e.must === acct.id; }), rr = ratingRows();
+  var cn = counts();
+  var must = employees().filter(function (e) { return e.must === acct.id && cn[e.id]; }), rr = ratingRows();
   var pending = must.filter(function (e) { return !rr.some(function (r) { return r.emp === e.id && r.ev === acct.id && r.done; }); });
   if (pending.length) throw new Error("Qiymətləndirilməli " + pending.length + " işçi qalıb.");
   if (!approvedSet()[acct.id]) sheet("Təsdiqlər").appendRow([acct.id, new Date(), acct.name]);
@@ -159,11 +173,11 @@ function approve(acct) {
 /* ---------- HR ---------- */
 function hrData(acct) {
   if (acct.role !== "hr") throw new Error("İcazə yoxdur");
-  var emps = employees(), rr = ratingRows(), fk = fkMap(), ap = approvedSet(), names = {};
+  var emps = employees(), rr = ratingRows(), fk = fkMap(), ap = approvedSet(), names = {}, cn = counts();
   var accts = rows("Hesablar").filter(function (r) { return r[5] === "mgr"; });
   accts.forEach(function (r) { names[r[0]] = r[1]; });
   var evs = accts.map(function (a) {
-    var must = emps.filter(function (e) { return e.must === a[0]; });
+    var must = emps.filter(function (e) { return e.must === a[0] && cn[e.id]; });
     var my = rr.filter(function (r) { return r.ev === a[0] && r.must; });
     var done = my.filter(function (r) { return r.done; });
     var ts = done.map(function (r) { return total(r.j.d, r.j.k, fk[r.emp]); }).filter(function (x) { return x != null; });
@@ -175,7 +189,7 @@ function hrData(acct) {
   }).filter(function (e) { return e.team > 0 || e.vol > 0; });
   var res = emps.map(function (e) {
     var r = rr.filter(function (x) { return x.emp === e.id && x.ev === e.must && x.done; })[0];
-    return { id: e.id, name: e.name, pos: e.pos, dept: e.dept, unit: e.unit, ev: e.must, evName: names[e.must] || "", d: r ? r.j.d : null, k: r ? r.j.k : null, fk: fk[e.id] == null ? null : fk[e.id], t: r ? total(r.j.d, r.j.k, fk[e.id]) : null };
+    return { id: e.id, name: e.name, pos: e.pos, dept: e.dept, unit: e.unit, ev: e.must, evName: names[e.must] || "", empty: !cn[e.id], d: r ? r.j.d : null, k: r ? r.j.k : null, fk: fk[e.id] == null ? null : fk[e.id], t: r ? total(r.j.d, r.j.k, fk[e.id]) : null };
   });
   return { ok: true, evs: evs, res: res, fkReady: Object.keys(fk).length > 0 };
 }
