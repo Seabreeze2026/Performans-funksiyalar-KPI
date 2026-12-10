@@ -32,15 +32,16 @@ const mapKpi=x=>{let dir=x.dir==="az yaxşı"?"lo":"hi";const tg=(x.target===nul
   if(tg===0&&x.dir==="dəqiq")dir="lo";const unit=x.unit||"";
   return{t:x.t,d:x.d||"",unit,target:(tg===null||isNaN(tg))?null:tg,dir,cap:unit==="%"?100:1e7,w:(x.w===null||x.w===""||x.w===undefined)?null:Number(x.w),meyar:x.meyar||""}};
 const isLoaded=id=>!!(S.ev[id]&&S.ev[id].loaded);
+function makeEv(r){const mn=r.mine||{};
+  return{loaded:true,baseD:r.funcs.length,baseK:r.kpis.length,
+    duties:r.funcs.map(f=>[f.t,""]).concat((mn.addD||[]).map(x=>[x.t,x.d||"",1])),
+    kpis:r.kpis.map(mapKpi).concat((mn.addK||[]).map(x=>Object.assign({add:1},x))),
+    duty:mn.duty||{},kpi:mn.kpi||{},rm:mn.rm||{d:{},k:{}},sameOk:!!mn.sameOk,sent:false,step:0,celeb:r.done?{d:1,k:1}:{},others:r.others||[],locked:!!r.locked}}
 async function load(id){
   if(isLoaded(id))return S.ev[id];
   const r=await api("emp",{emp:id});
   if(!r.ok){toast(r.error||"Yüklənmədi");return null}
-  const mn=r.mine||{};
-  const ev={loaded:true,baseD:r.funcs.length,baseK:r.kpis.length,
-    duties:r.funcs.map(f=>[f.t,""]).concat((mn.addD||[]).map(x=>[x.t,x.d||"",1])),
-    kpis:r.kpis.map(mapKpi).concat((mn.addK||[]).map(x=>Object.assign({add:1},x))),
-    duty:mn.duty||{},kpi:mn.kpi||{},rm:mn.rm||{d:{},k:{}},sameOk:!!mn.sameOk,sent:false,step:0,celeb:r.done?{d:1,k:1}:{},others:r.others||[],locked:!!r.locked};
+  const ev=makeEv(r);
   S.ev[id]=ev;const m=M(id);if(m&&r.fk!=null&&m.fk==null)m.fk=r.fk;
   return ev}
 const timers={};
@@ -58,10 +59,11 @@ async function doSave(id){
   if(!timers[id])setSave("ok")}
 async function flush(){const ids=Object.keys(timers);ids.forEach(id=>clearTimeout(timers[id]));await Promise.all(ids.map(doSave))}
 function applyMe(r){S.emps=(r.emps||[]).map(e=>({id:e.id,n:e.name,p:e.pos,dept:e.dept,unit:e.unit,grp:e.grp,fk:e.fk,d:e.d,k:e.k,t:e.t,done:e.done,empty:e.empty,started:e.started}));
-  S.approved=r.approved;S.confirmed=!!r.approved;S.fkReady=r.fkReady;S.ver=r.ver||"köhnə"}
+  S.approved=r.approved;S.confirmed=!!r.approved;S.fkReady=r.fkReady;S.ver=r.ver||"köhnə";
+  (r.emps||[]).forEach(e=>{if(e.L&&!isLoaded(e.id))S.ev[e.id]=makeEv({funcs:e.L.f,kpis:e.L.k,mine:e.m,done:e.done,others:[],locked:false})})}
 async function loadHr(){const r=await api("hr_data");if(!r.ok){toast(r.error);return false}S.hr=r;return true}
 async function enter(user,init){
-  S.user=user;S.q="";S.qd="";S.showOpt=false;
+  S.user=user;S.q="";S.qd="";S.showOpt=false;S.mergeOpt=!!user.all;S.open={};
   if(user.role==="hr"){S.view="hr";if(init&&init.ok)S.hr=init;else await loadHr()}
   else{const r=init&&init.ok?init:await api("me");if(!r.ok){hardLogout(r.error);return}applyMe(r);S.view="team"}
   S.busy=false;render();window.scrollTo({top:0});prefetch()}
@@ -71,7 +73,7 @@ async function boot(){
   render();const t=sessionStorage.getItem("tk");if(!t)return;
   S.busy=true;render();const r=await api("me");
   if(!r.ok){S.busy=false;sessionStorage.removeItem("tk");render();return}
-  S.user=r.user;S.showOpt=false;
+  S.user=r.user;S.showOpt=false;S.mergeOpt=!!r.user.all;S.open={};
   if(r.user.role==="hr"){S.view="hr";await loadHr()}else{applyMe(r);S.view="team"}
   S.busy=false;render();prefetch()}
 
@@ -190,36 +192,46 @@ function othersBox(e){
   const o=(e&&e.others)||[];
   if(!o.length)return `<div class="warnbox">Başqa qiymətləndirən hələ nəticə təqdim etməyib.</div>`;
   return `<div class="sbox"><h2>Digər qiymətləndirənlərin nəticəsi</h2>${o.map(x=>`<div class="row"><span>${esc(x.name)}${x.must?" · məcburi":" · könüllü"}</span><b>Funksiya ${x.d==null?"–":x.d} · KPI ${x.k==null?"–":x.k} · Yekun ${x.t==null?"–":x.t}</b></div>`).join("")}<p class="fine">Bu nəticələr məlumat üçündür. Könüllü qiymətləndirmə yekun təsdiqə təsir etmir.</p></div>`}
+const THEAD=`<thead><tr><th>İşçi</th><th title="30%">Fərdi keyfiyyət</th><th title="30%">Vəzifə</th><th title="40%">KPI</th><th>Yekun</th><th>Səviyyə</th><th>Status</th></tr></thead>`;
+function empRow(m){
+  const p=ofMember(m),must=isMust(m),lk=S.confirmed&&must;
+  const hasData=!lk&&(m.started||m.done||(isLoaded(m.id)&&(Object.keys(S.ev[m.id].duty).length||Object.keys(S.ev[m.id].kpi).length)));
+  const rs=hasData?`<button class="na" data-reset="${m.id}">${S.rsAsk===m.id?"Əminsiniz? Sıfırla":"Sıfırla"}</button>`:"";
+  const act=!p?`<button class="btn sm" data-open="${m.id}">${m.started?"Davam et":"Qiymətləndir"}</button>${rs}`:`<span class="st ${lk?"sn":""}">${lk?"Təsdiq edilib":"Tamamlanıb"}</span><button class="btn sm ghost" data-view-res="${m.id}">Bax</button>${!lk?`<button class="na" data-open="${m.id}">Redaktə</button>`:""}${rs}`;
+  return `<tr class="${p?"":"pend"}"><td><b>${esc(m.n)}</b>${must?"":' <span class="vtag">könüllü</span>'}<small>${esc(m.p||"")}</small></td>${p?`<td>${p.fk==null?"–":p.fk}</td><td>${p.d==null?"–":p.d}</td><td>${p.k==null?"–":p.k}</td><td class="tot"><b>${p.t}</b></td><td><span class="lv">${level(p.t)}</span></td>`:`<td>${m.fk==null?"–":m.fk}</td><td>–</td><td>–</td><td class="tot">–</td><td><span class="lv gr">Gözləyir</span></td>`}<td class="act">${act}</td></tr>`}
+/* şöbə başlıqları: vurulanda həmin şöbənin işçiləri açılır */
+function grpBlock(list,pre,forceOpen){
+  const by={};list.forEach(m=>{const k=m.unit||m.dept||"–";(by[k]=by[k]||[]).push(m)});
+  const keys=Object.keys(by).sort((a,b)=>a.localeCompare(b,"az"));
+  return keys.map(u=>{
+    const g=by[u].slice().sort((a,b)=>{const x=ofMember(a),y=ofMember(b);return (y?y.t:-1)-(x?x.t:-1)||a.n.localeCompare(b.n,"az")});
+    const key=pre+u,open=S.open[key]!==undefined?S.open[key]:(forceOpen||keys.length===1);
+    const dn=g.filter(m=>ofMember(m)).length;
+    const head=`<button class="grp" data-grp="${esc(key)}" data-open0="${open}"><span class="gi">${open?"▾":"▸"}</span><b>${esc(u)}</b><span class="gc">${dn}/${g.length} qiymətləndirilib</span></button>`;
+    return `<div class="grpw">${head}${open?`<div class="tw"><table class="tt">${THEAD}<tbody>${g.map(empRow).join("")}</tbody></table></div>`:""}</div>`}).join("")}
 function teamView(){
   const main=mine(),emp=S.emps.filter(m=>m.grp==="main"&&m.empty);
-  const rows=main.map(m=>({m,p:ofMember(m)})).sort((a,b)=>(b.p?b.p.t:-1)-(a.p?a.p.t:-1));
+  const rows=main.map(m=>({m,p:ofMember(m)}));
   const done=rows.filter(r=>r.p),av=done.length?Math.round(done.reduce((s,r)=>s+r.p.t,0)/done.length):null,cf=S.confirmed;
-  const tr=rows.map(({m,p})=>{
-    const hasData=!cf&&(m.started||m.done||(isLoaded(m.id)&&(Object.keys(S.ev[m.id].duty).length||Object.keys(S.ev[m.id].kpi).length)));
-    const rs=hasData?`<button class="na" data-reset="${m.id}">${S.rsAsk===m.id?"Əminsiniz? Sıfırla":"Sıfırla"}</button>`:"";
-    const act=!p?`<button class="btn sm" data-open="${m.id}">${m.started?"Davam et":"Qiymətləndir"}</button>${rs}`:`<span class="st ${cf?"sn":""}">${cf?"Təsdiq edilib":"Tamamlanıb"}</span><button class="btn sm ghost" data-view-res="${m.id}">Bax</button>${!cf?`<button class="na" data-open="${m.id}">Redaktə</button>`:""}${rs}`;
-    return `<tr class="${p?"":"pend"}"><td><b>${esc(m.n)}</b><small>${esc(m.unit||"")}${m.unit&&m.p?" · ":""}${esc(m.p||"")}</small></td>${p?`<td>${p.fk==null?"–":p.fk}</td><td>${p.d==null?"–":p.d}</td><td>${p.k==null?"–":p.k}</td><td class="tot"><b>${p.t}</b></td><td><span class="lv">${level(p.t)}</span></td>`:`<td>–</td><td>–</td><td>–</td><td class="tot">–</td><td><span class="lv gr">Gözləyir</span></td>`}<td class="act">${act}</td></tr>`}).join("");
   const wait=main.filter(m=>!ofMember(m)),allDone=wait.length===0&&main.length>0;
-  const cfBox=cf?`<div class="sbox okb"><h2>✓ Yekun təsdiq edilib</h2><p class="fine">Komandanın nəticələri təsdiq edilib və HR panelində yekun kimi görünür. Dəyişiklik üçün HR ilə əlaqə saxlayın.</p></div>`:`<div class="sbox"><h2>Yekun təsdiq</h2><p class="fine">${allDone?"Bütün işçilər qiymətləndirilib. Təsdiq etdikdən sonra nəticələr HR panelində yekun kimi görünəcək və dəyişdirilə bilməyəcək.":wait.length?"Təsdiq üçün əvvəlcə qalan "+wait.length+" işçini qiymətləndirin.":"Qiymətləndirməli işçiniz yoxdur."}</p><div class="foot"><span class="pill">${done.length} işçinin nəticəsi saxlanılıb</span><button class="btn" id="confirm" ${allDone?"":"disabled"}>Təsdiq et və göndər</button></div></div>`;
-  const opt=S.emps.filter(m=>m.grp==="opt"&&!m.empty),depts=[...new Set(opt.map(m=>m.dept))].sort();
-  const q=S.q.trim().toLowerCase(),fo=opt.filter(m=>(!S.qd||m.dept===S.qd)&&(!q||m.n.toLowerCase().includes(q)));
-  const otr=fo.slice(0,200).map(m=>{const p=ofMember(m);
-    return `<tr><td><b>${esc(m.n)}</b><small>${esc(m.p||"")}</small></td><td>${esc(m.unit||m.dept)}</td><td>${p?`<b>${p.t}</b>`:"–"}</td><td class="act"><button class="btn sm ghost" data-view-res="${m.id}">Bax</button><button class="btn sm ${p?"ghost":""}" data-open="${m.id}">${p?"Redaktə":"Qiymətləndir"}</button></td></tr>`}).join("");
-  const optBox=opt.length&&!S.showOpt?`<div class="sbox"><h2>Şöbənizin digər əməkdaşları (${opt.length})</h2><p class="fine">Bu işçilərin məcburi qiymətləndiricisi başqasıdır. İstəsəniz onların nəticəsinə baxa və könüllü qiymət verə bilərsiniz.</p><div class="foot"><span></span><button class="btn ghost" data-showopt="1">Göstər</button></div></div>`:opt.length?`<div class="hrh"><h2>Şöbənizin digər əməkdaşları (${opt.length})</h2><button class="btn sm ghost" data-showopt="0">Gizlət</button></div><div class="intro"><p>Bu işçilərin məcburi qiymətləndiricisi başqasıdır. Onların nəticəsinə "Bax" ilə baxa bilərsiniz. İstəsəniz öz qiymətinizi də verə bilərsiniz, bu məcburi deyil və yekun təsdiqə təsir etmir.</p></div>
-   <div class="hrh"><input id="qs" class="srch" type="search" placeholder="Ad üzrə axtar" value="${esc(S.q)}"><label class="fsel">Departament <select id="qdept"><option value="">Hamısı</option>${depts.map(d=>`<option ${S.qd===d?"selected":""}>${esc(d)}</option>`).join("")}</select></label></div>
-   <div class="tw"><table class="tt" style="min-width:560px"><thead><tr><th>İşçi</th><th>Şöbə</th><th>Mənim yekun balım</th><th></th></tr></thead><tbody>${otr||'<tr><td colspan="4" class="fine">Nəticə tapılmadı.</td></tr>'}</tbody></table></div>${fo.length>200?'<p class="fine">İlk 200 nəticə göstərilir, axtarışı dəqiqləşdirin.</p>':""}`:"";
+  const cfBox=cf?`<div class="sbox okb"><h2>✓ Yekun təsdiq edilib</h2><p class="fine">Komandanın nəticələri təsdiq edilib və HR panelində yekun kimi görünür. Dəyişiklik üçün HR ilə əlaqə saxlayın.</p></div>`:`<div class="sbox"><h2>Yekun təsdiq</h2><p class="fine">${allDone?"Bütün məcburi işçilər qiymətləndirilib. Təsdiq etdikdən sonra nəticələr HR panelində yekun kimi görünəcək və dəyişdirilə bilməyəcək.":wait.length?"Təsdiq üçün əvvəlcə qalan "+wait.length+" işçini qiymətləndirin.":"Qiymətləndirməli işçiniz yoxdur."}</p><div class="foot"><span class="pill">${done.length} işçinin nəticəsi saxlanılıb</span><button class="btn" id="confirm" ${allDone?"":"disabled"}>Təsdiq et və göndər</button></div></div>`;
+  const opt=S.emps.filter(m=>m.grp==="opt"&&!m.empty);
+  const mainList=S.mergeOpt?main.concat(opt):main;
+  let optBox="";
+  if(!S.mergeOpt&&opt.length){
+    if(!S.showOpt)optBox=`<div class="sbox"><h2>Şöbənizin digər əməkdaşları (${opt.length})</h2><p class="fine">Bu işçilərin məcburi qiymətləndiricisi başqasıdır. İstəsəniz onların nəticəsinə baxa və könüllü qiymət verə bilərsiniz.</p><div class="foot"><span></span><button class="btn ghost" data-showopt="1">Göstər</button></div></div>`;
+    else{const q=S.q.trim().toLowerCase(),fo=opt.filter(m=>!q||m.n.toLowerCase().includes(q));
+      optBox=`<div class="hrh"><h2>Şöbənizin digər əməkdaşları (${opt.length})</h2><button class="btn sm ghost" data-showopt="0">Gizlət</button></div><div class="intro"><p>Bu işçilərin məcburi qiymətləndiricisi başqasıdır. Şöbə başlığını vuranda işçilər açılır. "Bax" ilə məcburi qiymətləndirənin nəticəsini görə, istəsəniz könüllü qiymət verə bilərsiniz. Bu məcburi deyil və yekun təsdiqə təsir etmir.</p></div>
+      <div class="hrh"><input id="qs" class="srch" type="search" placeholder="Ad üzrə axtar" value="${esc(S.q)}"></div>${fo.length?grpBlock(fo,"o:",!!q):'<p class="fine">Nəticə tapılmadı.</p>'}`}}
   return `<div class="tiles"><div class="sbox"><span class="fine">Qiymətləndirilib</span><div class="big">${done.length}/${main.length}</div></div><div class="sbox"><span class="fine">Komanda ortalaması</span><div class="big">${av===null?"–":av}</div></div><div class="sbox"><span class="fine">Qalır</span><div class="big">${wait.length}</div></div></div>
-  ${main.length?`<div class="tw"><table class="tt"><thead><tr><th>İşçi</th><th title="30%">Fərdi keyfiyyət</th><th title="30%">Vəzifə</th><th title="40%">KPI</th><th>Yekun</th><th>Səviyyə</th><th>Status</th></tr></thead><tbody>${tr}</tbody></table></div>`:'<div class="intro"><p>Sizin məcburi qiymətləndirəcəyiniz işçi yoxdur.</p></div>'}
+  ${mainList.length?`<div class="hrh"><h2>Qiymətləndirəcəyim əməkdaşlar</h2></div>${S.mergeOpt?'<p class="fine">"Könüllü" işarəli işçilər üçün qiymət vermək məcburi deyil və yekun təsdiqə təsir etmir.</p>':""}${grpBlock(mainList,"m:",false)}`:'<div class="intro"><p>Sizin məcburi qiymətləndirəcəyiniz işçi yoxdur.</p></div>'}
   <p class="fine">Yekun = 30% fərdi keyfiyyət + 30% vəzifə + 40% KPI.${S.fkReady?"":" Fərdi keyfiyyət balları hələ sistemə daxil edilməyib, yekun hələlik funksiya və KPI üzrə hesablanır."}${emp.length?" Funksiya və KPI məlumatı daxil edilməyən işçilər qiymətləndirilmir: "+emp.map(m=>esc(short(m.n))).join(", ")+".":""}</p>
   ${main.length?`<div class="reveal"><h2>Komanda 9-qutuda</h2><p class="fine">Potensial oxu fərdi keyfiyyət balından, nəticə oxu vəzifə və KPI-dan hesablanır. Hədlər 70 və 85.</p>${S.fkReady?boxGrid(null,pts()):'<p class="fine">Fərdi keyfiyyət balları daxil ediləndə görünəcək.</p>'}${wait.length?`<p class="fine">Hələ qiymətləndirilməyib: ${wait.map(m=>esc(short(m.n))).join(", ")}.</p>`:""}</div>`:""}${cfBox}${optBox}<p class="fine" style="opacity:.6">Server: ${esc(S.ver||"")}</p>`}
 
 function resultView(){
-  const m=M(),q=mqs(),nx=isMust(m)?nextOf(m.id):null;
+  const m=M(),nx=isMust(m)?nextOf(m.id):null;
   const nb=`<div class="nextbar"><span>${nx?`Növbəti işçi: <b>${esc(nx.n)}</b> <small>${esc(nx.p)}</small>`:"Qiymətləndirilməli başqa işçi qalmayıb."}</span><span class="nbb">${nx?`<button class="btn" data-open="${nx.id}">Keç</button>`:""}<button class="btn ${nx?"ghost":""}" data-view="team">${nx?"Komanda icmalı":"Komanda icmalına keç və təsdiq et"}</button></span></div>`;
-  return nb+card(m)+`<div class="sbox"><h2>Rəhbərin qiymətləndirmə keyfiyyəti: <span class="mq">${q.total} / 100</span></h2>
-    ${q.rows.map(r=>`<div class="row"><span>${r[0]} · ${r[1]}%<small class="sm2">${r[3]}</small></span><b>${r[2]}</b></div>`).join("")}
-    <p class="fine">Bu bal yalnız qiymətləndirmə prosesinin keyfiyyətini ölçür, işçiyə verdiyiniz yüksək və ya aşağı qiymətə görə dəyişmir. HR seçmə audit və kalibrləmə ilə bunu tamamlayır.</p></div>
-   <div class="foot"><span class="pill">Nəticə yadda saxlanıb. Yekun təsdiq komanda icmalında verilir.</span></div>`}
+  return nb+card(m)+`<div class="foot"><span class="pill">Nəticə yadda saxlanıb. Yekun təsdiq komanda icmalında verilir.</span></div>`}
 
 
 /* ===== Giriş ekranı ===== */
@@ -338,7 +350,8 @@ function go(n){
   if(n===2&&!evalDone()){n=step1Done()?1:0;S.note="Yekun nəticəyə keçmək üçün əvvəl bu addımı tamamlayın."}
   S.step=n;S._anim=0;render();window.scrollTo({top:0})}
 async function openEmp(id){
-  S.busy=true;render();const e=await load(id);S.busy=false;
+  if(!isLoaded(id)){S.busy=true;render()}
+  const e=await load(id);S.busy=false;
   if(!e){render();return}
   S.cur=id;S.modal=null;S.note="";setSave(null);
   if(ofMember(M(id)))S.step=2;else S.step=step1Done()?(step2Done()?2:1):0;
@@ -409,6 +422,7 @@ document.addEventListener("click",e=>{
   if(b.dataset.role){S.view=b.dataset.role==="hr"?"hr":"team";render();window.scrollTo({top:0});return}
   if(b.dataset.hr){S.modal="hr:"+b.dataset.hr;render();setTimeout(()=>$("#mclose").focus(),0);return}
   if(b.dataset.viewRes){const id=b.dataset.viewRes;load(id).then(e=>{if(!e)return;S.modal=id;render();setTimeout(()=>$("#mclose").focus(),0)});return}
+  if(b.dataset.grp!==undefined){const k=b.dataset.grp;S.open[k]=!(b.dataset.open0==="true");render();return}
   if(b.dataset.showopt!==undefined){S.showOpt=b.dataset.showopt==="1";render();return}
   if(b.dataset.refresh!==undefined){S.busy=true;render();loadHr().then(()=>{S.busy=false;render()});return}
   if(b.dataset.csv!==undefined){csvDownload();return}

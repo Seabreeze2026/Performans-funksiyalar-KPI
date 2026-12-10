@@ -7,7 +7,7 @@
 var W = { f: 0.3, d: 0.3, k: 0.4 };          // yekun çəkilər: fərdi 30, funksiya 30, KPI 40
 var TOKEN_TTL = 6 * 3600, MAX_FAIL = 5, LOCK_SEC = 600;
 
-var VER = "2026-12-10-c";   // yeni kodun deploy olunub-olunmadığını görmək üçün
+var VER = "2026-12-10-d";   // yeni kodun deploy olunub-olunmadığını görmək üçün
 function doGet(e) { return out({ ok: true, name: "Performans API", ver: VER }); }
 function doPost(e) {
   var lock = LockService.getScriptLock();
@@ -51,7 +51,7 @@ function cget(k) { var v = CacheService.getScriptCache().get(k); return v ? JSON
 function cput(k, o) { try { CacheService.getScriptCache().put(k, JSON.stringify(o), TTL); } catch (e) {} }
 function accounts() { var a = cget("acc"); if (!a) { a = rows("Hesablar"); cput("acc", a); } return a; }
 function clearCache() {
-  var c = CacheService.getScriptCache(), keys = ["acc", "emps", "cnt"];
+  var c = CacheService.getScriptCache(), keys = ["acc", "emps", "cnt", "fk"];
   rows("İşçilər").forEach(function (r) { keys.push("ed_" + r[0]); });
   c.removeAll(keys);
 }
@@ -86,7 +86,9 @@ function employees() {
   return e;
 }
 function fkMap() {
-  var m = {}; rows("Fərdi").forEach(function (r) { if (r[0] && r[1] !== "") m[r[0]] = Number(r[1]); }); return m;
+  var m = cget("fk");
+  if (!m) { m = {}; rows("Fərdi").forEach(function (r) { if (r[0] && r[1] !== "" && !isNaN(Number(r[1]))) m[r[0]] = Number(r[1]); }); cput("fk", m); }
+  return m;
 }
 function ratingRows(filter) {
   return rows("Qiymətlər").filter(function (r) { return r[0] && (!filter || filter(r)); }).map(function (r) {
@@ -141,6 +143,8 @@ function me(acct) {
     e.nf = c.f; e.nk = c.k; e.empty = !(c.f + c.k);
     e.done = !!(r && r.done); e.d = r ? r.j.d : null; e.k = r ? r.j.k : null; e.fk = fk[e.id] == null ? null : fk[e.id];
     e.t = r && r.done ? total(r.j.d, r.j.k, e.fk) : null; e.started = !!r;
+    /* sürət: qiymətləndirəcəyi işçilərin funksiya/KPI siyahısı və saxlanmış qiyməti ilk cavabda gəlir, ayrıca sorğu lazım olmur */
+    if (!e.empty && e.grp === "main") { var l = empLists(e.id); e.L = l; e.m = r ? r.j : null; }
   });
   return { ok: true, ver: VER, user: acct, emps: emps, approved: ap[acct.id] || null, fkReady: Object.keys(fk).length > 0 };
 }
@@ -232,4 +236,11 @@ function setup() {
     sh.getRange(1, 1, 1, 2).setValues([["İşçi ID", "Fərdi keyfiyyət balı (0-100)"]]);
     sh.setFrozenRows(1);
   }
+}
+
+/* Keşi əvvəlcədən doldurur: 5 dəqiqədən bir işə salmaq üçün (installWarmTrigger bir dəfə əl ilə işə salınır) */
+function warm() { accounts(); employees(); counts(); fkMap(); }
+function installWarmTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === "warm") ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("warm").timeBased().everyMinutes(5).create();
 }
