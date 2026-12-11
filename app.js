@@ -103,7 +103,6 @@ const level=x=>x>=90?"Üstün":x>=75?"Yüksək":x>=60?"Gözləntiyə uyğun":"İ
 const comb=(a)=>{const p=a.filter(x=>x[1]!=null);if(!p.length)return null;const sw=p.reduce((s,x)=>s+x[0],0);return Math.round(p.reduce((s,x)=>s+x[0]*x[1],0)/sw)};
 const mk=(fk,d,k)=>({fk,d,k,c:comb([[W.d,d],[W.k,k]]),t:comb([[W.f,fk],[W.d,d],[W.k,k]])});
 function ofMember(m){
-  if(m.empty)return null;
   if(isLoaded(m.id)){const r=withM(m.id,()=>{if(!evalDone())return null;return mk(m.fk,dutyScore(),kpiScore())});if(r||!m.done)return r}
   if(m.done)return mk(m.fk,m.d,m.k);
   return null}
@@ -187,7 +186,8 @@ function card(m){
    <div><h3>Ən zəif tərəflər</h3><ul>${weak.length?weak.map(li).join(""):"<li>Fərq yoxdur</li>"}</ul></div></div>
    ${p.fk==null?"":`<h3>Komanda 9-qutusunda yeri</h3>${boxGrid(m.id,pts())}`}</div>`}
 
-const pts=()=>mine().map(m=>{const p=ofMember(m);return p?{id:m.id,n:m.n,fk:p.fk,c:p.c}:null}).filter(Boolean);
+const pts=()=>S.emps.map(m=>{const p=ofMember(m);return p&&p.fk!=null&&p.c!=null?{id:m.id,n:m.n,fk:p.fk,c:p.c}:null}).filter(Boolean);
+const noFk=()=>S.emps.filter(m=>{const p=ofMember(m);return p&&p.fk==null});
 function othersBox(e){
   const o=(e&&e.others)||[];
   if(!o.length)return `<div class="warnbox">Başqa qiymətləndirən hələ nəticə təqdim etməyib.</div>`;
@@ -198,7 +198,7 @@ function empRow(m){
   const hasData=!lk&&(m.started||m.done||(isLoaded(m.id)&&(Object.keys(S.ev[m.id].duty).length||Object.keys(S.ev[m.id].kpi).length)));
   const rs=hasData?`<button class="na" data-reset="${m.id}">${S.rsAsk===m.id?"Əminsiniz? Sıfırla":"Sıfırla"}</button>`:"";
   const act=!p?`<button class="btn sm" data-open="${m.id}">${m.started?"Davam et":"Qiymətləndir"}</button>${rs}`:`<span class="st ${lk?"sn":""}">${lk?"Təsdiq edilib":"Tamamlanıb"}</span><button class="btn sm ghost" data-view-res="${m.id}">Bax</button>${!lk?`<button class="na" data-open="${m.id}">Redaktə</button>`:""}${rs}`;
-  return `<tr class="${p?"":"pend"}"><td><b>${esc(m.n)}</b>${must?"":' <span class="vtag">könüllü</span>'}<small>${esc(m.p||"")}</small></td>${p?`<td>${p.fk==null?"–":p.fk}</td><td>${p.d==null?"–":p.d}</td><td>${p.k==null?"–":p.k}</td><td class="tot"><b>${p.t}</b></td><td><span class="lv">${level(p.t)}</span></td>`:`<td>${m.fk==null?"–":m.fk}</td><td>–</td><td>–</td><td class="tot">–</td><td><span class="lv gr">Gözləyir</span></td>`}<td class="act">${act}</td></tr>`}
+  return `<tr class="${p?"":"pend"}"><td><b>${esc(m.n)}</b>${must?"":' <span class="vtag">könüllü</span>'}${m.empty&&!p?' <span class="vtag" style="background:#e6e1f3;color:#4b3a85">funksiya/KPI məlumatı yoxdur</span>':""}<small>${esc(m.p||"")}</small></td>${p?`<td>${p.fk==null?"–":p.fk}</td><td>${p.d==null?"–":p.d}</td><td>${p.k==null?"–":p.k}</td><td class="tot"><b>${p.t}</b></td><td><span class="lv">${level(p.t)}</span></td>`:`<td>${m.fk==null?"–":m.fk}</td><td>–</td><td>–</td><td class="tot">–</td><td><span class="lv gr">Gözləyir</span></td>`}<td class="act">${act}</td></tr>`}
 /* şöbə başlıqları: vurulanda həmin şöbənin işçiləri açılır */
 function grpBlock(list,pre,forceOpen){
   const by={};list.forEach(m=>{const k=m.unit||m.dept||"–";(by[k]=by[k]||[]).push(m)});
@@ -215,8 +215,9 @@ function teamView(){
   const done=rows.filter(r=>r.p),av=done.length?Math.round(done.reduce((s,r)=>s+r.p.t,0)/done.length):null,cf=S.confirmed;
   const wait=main.filter(m=>!ofMember(m)),allDone=wait.length===0&&main.length>0;
   const cfBox=cf?`<div class="sbox okb"><h2>✓ Yekun təsdiq edilib</h2><p class="fine">Komandanın nəticələri təsdiq edilib və HR panelində yekun kimi görünür. Dəyişiklik üçün HR ilə əlaqə saxlayın.</p></div>`:`<div class="sbox"><h2>Yekun təsdiq</h2><p class="fine">${allDone?"Bütün məcburi işçilər qiymətləndirilib. Təsdiq etdikdən sonra nəticələr HR panelində yekun kimi görünəcək və dəyişdirilə bilməyəcək.":wait.length?"Təsdiq üçün əvvəlcə qalan "+wait.length+" işçini qiymətləndirin.":"Qiymətləndirməli işçiniz yoxdur."}</p><div class="foot"><span class="pill">${done.length} işçinin nəticəsi saxlanılıb</span><button class="btn" id="confirm" ${allDone?"":"disabled"}>Təsdiq et və göndər</button></div></div>`;
-  const opt=S.emps.filter(m=>m.grp==="opt"&&!m.empty);
-  const mainList=S.mergeOpt?main.concat(opt):main;
+  const opt=S.emps.filter(m=>m.grp==="opt");
+  const mainAll=S.emps.filter(m=>m.grp==="main");
+  const mainList=S.mergeOpt?mainAll.concat(opt):mainAll;
   let optBox="";
   if(!S.mergeOpt&&opt.length){
     if(!S.showOpt)optBox=`<div class="sbox"><h2>Şöbənizin digər əməkdaşları (${opt.length})</h2><p class="fine">Bu işçilərin məcburi qiymətləndiricisi başqasıdır. İstəsəniz onların nəticəsinə baxa və könüllü qiymət verə bilərsiniz.</p><div class="foot"><span></span><button class="btn ghost" data-showopt="1">Göstər</button></div></div>`;
@@ -225,8 +226,8 @@ function teamView(){
       <div class="hrh"><input id="qs" class="srch" type="search" placeholder="Ad üzrə axtar" value="${esc(S.q)}"></div>${fo.length?grpBlock(fo,"o:",!!q):'<p class="fine">Nəticə tapılmadı.</p>'}`}}
   return `<div class="tiles"><div class="sbox"><span class="fine">Qiymətləndirilib</span><div class="big">${done.length}/${main.length}</div></div><div class="sbox"><span class="fine">Komanda ortalaması</span><div class="big">${av===null?"–":av}</div></div><div class="sbox"><span class="fine">Qalır</span><div class="big">${wait.length}</div></div></div>
   ${mainList.length?`<div class="hrh"><h2>Qiymətləndirəcəyim əməkdaşlar</h2></div>${S.mergeOpt?'<p class="fine">"Könüllü" işarəli işçilər üçün qiymət vermək məcburi deyil və yekun təsdiqə təsir etmir.</p>':""}${grpBlock(mainList,"m:",false)}`:'<div class="intro"><p>Sizin məcburi qiymətləndirəcəyiniz işçi yoxdur.</p></div>'}
-  <p class="fine">Yekun = 30% fərdi keyfiyyət + 30% vəzifə + 40% KPI.${S.fkReady?"":" Fərdi keyfiyyət balları hələ sistemə daxil edilməyib, yekun hələlik funksiya və KPI üzrə hesablanır."}${emp.length?" Funksiya və KPI məlumatı daxil edilməyən işçilər qiymətləndirilmir: "+emp.map(m=>esc(short(m.n))).join(", ")+".":""}</p>
-  ${main.length?`<div class="reveal"><h2>Komanda 9-qutuda</h2><p class="fine">Potensial oxu fərdi keyfiyyət balından, nəticə oxu vəzifə və KPI-dan hesablanır. Hədlər 70 və 85.</p>${S.fkReady?boxGrid(null,pts()):'<p class="fine">Fərdi keyfiyyət balları daxil ediləndə görünəcək.</p>'}${wait.length?`<p class="fine">Hələ qiymətləndirilməyib: ${wait.map(m=>esc(short(m.n))).join(", ")}.</p>`:""}</div>`:""}${cfBox}${optBox}<p class="fine" style="opacity:.6">Server: ${esc(S.ver||"")}</p>`}
+  <p class="fine">Yekun = 30% fərdi keyfiyyət + 30% vəzifə + 40% KPI.${S.fkReady?"":" Fərdi keyfiyyət balları hələ sistemə daxil edilməyib, yekun hələlik funksiya və KPI üzrə hesablanır."}${emp.length?" "+emp.length+" işçi üçün funksiya və KPI məlumatı hələ sistemə daxil edilməyib (siyahıda bənövşəyi işarə ilə), ona görə təsdiq üçün məcburi sayılmır. İstəsəniz funksiya və KPI-nı özünüz əlavə edib qiymətləndirə bilərsiniz.":""}</p>
+  ${main.length?`<div class="reveal"><h2>Komanda 9-qutuda</h2><p class="fine">Potensial oxu fərdi keyfiyyət balından, nəticə oxu vəzifə və KPI-dan hesablanır. Hədlər 70 və 85.</p>${S.fkReady?boxGrid(null,pts()):'<p class="fine">Fərdi keyfiyyət balları daxil ediləndə görünəcək.</p>'}${noFk().length?`<p class="fine">Fərdi keyfiyyət balı olmadığı üçün qutuda göstərilmir: ${noFk().map(m=>esc(short(m.n))).join(", ")}.</p>`:""}${wait.length?`<p class="fine">Hələ qiymətləndirilməyib: ${wait.map(m=>esc(short(m.n))).join(", ")}.</p>`:""}</div>`:""}${cfBox}${optBox}<p class="fine" style="opacity:.6">Server: ${esc(S.ver||"")}</p>`}
 
 function resultView(){
   const m=M(),nx=isMust(m)?nextOf(m.id):null;
@@ -273,7 +274,7 @@ function hrView(){
     <td><span class="sp sp-${k}">${st}</span></td><td class="tot"><b>${r.avg===null?"–":r.avg}</b></td>
     <td class="${d!==null&&Math.abs(d)>=8?"dv":""}">${d===null?"–":sgn(d)}</td><td class="${r.mqs!==null&&r.mqs<65?"lowq":""}">${r.mqs===null?"–":r.mqs}</td>
     <td>${fl.length?fl.map(x=>`<span class="fl">⚑ ${esc(x)}</span>`).join(""):'<span class="fine">–</span>'}</td><td><button class="btn sm ghost" data-hr="${r.id}">Bax</button></td></tr>`}).join("");
-  const q=S.q.trim().toLowerCase(),res=S.hr.res.filter(x=>!x.empty&&(!S.qd||x.dept===S.qd)&&(!q||x.name.toLowerCase().includes(q)));
+  const q=S.q.trim().toLowerCase(),res=S.hr.res.filter(x=>(!x.empty||x.t!=null)&&(!S.qd||x.dept===S.qd)&&(!q||x.name.toLowerCase().includes(q)));
   const rtr=res.slice(0,250).map(x=>`<tr><td><b>${esc(x.name)}</b><small>${esc(x.pos||"")}</small></td><td>${esc(x.dept)}</td><td>${esc(x.evName||"–")}</td><td>${x.fk==null?"–":x.fk}</td><td>${x.d==null?"–":x.d}</td><td>${x.k==null?"–":x.k}</td><td class="tot"><b>${x.t==null?"–":x.t}</b></td></tr>`).join("");
   const rdepts=[...new Set(S.hr.res.map(x=>x.dept))].sort();
   return `<div class="tiles tiles4"><div class="sbox"><span class="fine">Departament</span><div class="big">${depts.length}</div></div>
@@ -292,7 +293,7 @@ function hrView(){
 function hrDetail(id){
   const all=hrRows(),co=hrCompany(all),r=all.find(x=>x.id===id);if(!r)return"";
   const [st]=hrStatus(r),fl=hrFlags(r,co),d=r.avg!==null&&co!==null?r.avg-co:null;
-  const team=S.hr.res.filter(x=>x.ev===id&&!x.empty).sort((a,b)=>(b.t==null?-1:b.t)-(a.t==null?-1:a.t));
+  const team=S.hr.res.filter(x=>x.ev===id&&(!x.empty||x.t!=null)).sort((a,b)=>(b.t==null?-1:b.t)-(a.t==null?-1:a.t));
   const pts2=team.filter(x=>x.t!=null).map(x=>({id:x.id,n:x.name,fk:x.fk,c:comb([[W.d,x.d],[W.k,x.k]])}));
   return `<div class="reveal"><p class="fine">${esc(r.dept)}</p><h2>${esc(r.n)}</h2>
   <div class="tiles tiles4 mt"><div class="sbox"><span class="fine">Status</span><b>${st}</b></div><div class="sbox"><span class="fine">Qiymətləndirilib</span><b>${r.done}/${r.team}</b></div><div class="sbox"><span class="fine">Verdiyi orta bal</span><b>${r.avg===null?"–":r.avg}</b></div><div class="sbox"><span class="fine">Keyfiyyət</span><b>${r.mqs===null?"–":r.mqs+" / 100"}</b></div></div>
@@ -302,7 +303,7 @@ function hrDetail(id){
   <h3>Komandanın nəticələri</h3><div class="tw"><table class="tt" style="min-width:520px"><thead><tr><th>İşçi</th><th>Fərdi</th><th>Vəzifə</th><th>KPI</th><th>Yekun</th></tr></thead><tbody>${team.map(x=>`<tr><td><b>${esc(x.name)}</b></td>${x.t!=null?`<td>${x.fk==null?"–":x.fk}</td><td>${x.d==null?"–":x.d}</td><td>${x.k==null?"–":x.k}</td><td class="tot"><b>${x.t}</b></td>`:'<td>–</td><td>–</td><td>–</td><td>–</td>'}</tr>`).join("")}</tbody></table></div>
   ${S.hr.fkReady&&pts2.length?`<h3>9-qutuda</h3>${boxGrid(null,pts2)}`:""}</div>`}
 function csvDownload(){
-  const rows=[["İşçi","Departament","Şöbə","Vəzifə","Qiymətləndirən","Fərdi keyfiyyət","Vəzifə funksiyaları","KPI","Yekun"]].concat(S.hr.res.filter(x=>!x.empty).map(x=>[x.name,x.dept,x.unit||"",x.pos||"",x.evName||"",x.fk==null?"":x.fk,x.d==null?"":x.d,x.k==null?"":x.k,x.t==null?"":x.t]));
+  const rows=[["İşçi","Departament","Şöbə","Vəzifə","Qiymətləndirən","Fərdi keyfiyyət","Vəzifə funksiyaları","KPI","Yekun"]].concat(S.hr.res.filter(x=>!x.empty||x.t!=null).map(x=>[x.name,x.dept,x.unit||"",x.pos||"",x.evName||"",x.fk==null?"":x.fk,x.d==null?"":x.d,x.k==null?"":x.k,x.t==null?"":x.t]));
   const q=v=>'"'+String(v).replace(/"/g,'""').replace(/^([=+\-@])/,"'$1")+'"';
   const blob=new Blob(["﻿"+rows.map(r=>r.map(q).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"});
   const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="performans_netice.csv";document.body.appendChild(a);a.click();a.remove()}
